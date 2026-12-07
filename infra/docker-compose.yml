@@ -50,6 +50,20 @@ services:
       timeout: 5s
       retries: 5
 
+  anomaly-api:
+    build: ../services/anomaly
+    env_file: ../.env
+    environment:
+      DATABASE_URL: postgresql://gridsense:${DB_PASSWORD}@db:5432/gridsense
+    depends_on:
+      db: { condition: service_healthy }
+      mlflow: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   gateway:
     image: nginx:stable-alpine
     ports:
