@@ -2,7 +2,7 @@ import uuid
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, Response
 from sqlalchemy import create_engine, text
-from app.api.v1.auth import router as auth_router
+from app.api.v1.platform import router as platform_router
 from app.core.config import settings
 from app.core.errors import register_error_handlers
 
@@ -25,6 +25,7 @@ def create_app() -> FastAPI:
         return response
 
     app.include_router(auth_router, prefix="/api/v1")
+    app.include_router(platform_router, prefix="/api/v1")
 
     @app.get("/health")
     def health():
