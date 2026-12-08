@@ -1,0 +1,243 @@
+name: GridSense CI/CD
+
+on:
+  pull_request:
+    branches: [main, surjayan-initial]
+  push:
+    branches: [main, surjayan-initial]
+
+concurrency:
+  group: gridsense-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Detect changed paths
+    runs-on: ubuntu-latest
+    outputs:
+      platform: ${{ steps.filter.outputs.platform }}
+      anomaly: ${{ steps.filter.outputs.anomaly }}
+      forecast: ${{ steps.filter.outputs.forecast }}
+      knowledge: ${{ steps.filter.outputs.knowledge }}
+      agent: ${{ steps.filter.outputs.agent }}
+      console: ${{ steps.filter.outputs.console }}
+      infra: ${{ steps.filter.outputs.infra }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            platform:
+              - 'services/platform/**'
+              - 'contracts/**'
+              - '.github/workflows/ci.yml'
+            anomaly:
+              - 'services/anomaly/**'
+              - 'contracts/**'
+              - '.github/workflows/ci.yml'
+            forecast:
+              - 'services/forecast/**'
+              - 'models/forecast/**'
+              - 'contracts/**'
+              - '.github/workflows/ci.yml'
+            knowledge:
+              - 'services/knowledge/**'
+              - 'data/raw/documents/**'
+              - 'contracts/**'
+              - '.github/workflows/ci.yml'
+            agent:
+              - 'services/agent/**'
+              - 'contracts/**'
+              - '.github/workflows/ci.yml'
+            console:
+              - 'console/**'
+              - 'contracts/**'
+              - '.github/workflows/ci.yml'
+            infra:
+              - 'infra/**'
+              - 'tests/**'
+              - 'contracts/**'
+              - '.github/workflows/ci.yml'
+
+  test-platform:
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.platform == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies and run platform pytest
+        working-directory: services/platform
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          PYTHONPATH=. pytest -v
+
+  test-anomaly:
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.anomaly == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies and run anomaly pytest
+        working-directory: services/anomaly
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          PYTHONPATH=. pytest -v
+
+  test-forecast:
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.forecast == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies and run forecast pytest
+        working-directory: services/forecast
+        run: |
+          python -m pip install --upgrade pip
+          pip install torch==2.4.1 --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements.txt -r requirements-dev.txt
+          pytest -v
+
+  test-knowledge:
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.knowledge == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies and run knowledge pytest
+        working-directory: services/knowledge
+        run: |
+          python -m pip install --upgrade pip
+          pip install torch==2.4.1 --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements.txt
+          pytest -v
+
+  test-agent:
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.agent == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies and run agent pytest
+        working-directory: services/agent
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pytest -v
+
+  contract-validation:
+    needs: changes
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [platform, anomaly, forecast, knowledge, agent]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Validate ${{ matrix.service }} against contracts/api/${{ matrix.service }}.yaml
+        env:
+          CONTRACT_SERVICE: ${{ matrix.service }}
+        run: |
+          python -m pip install --upgrade pip
+          if [ "${{ matrix.service }}" = "forecast" ] || [ "${{ matrix.service }}" = "knowledge" ]; then
+            pip install torch==2.4.1 --index-url https://download.pytorch.org/whl/cpu
+          fi
+          pip install -r services/${{ matrix.service }}/requirements.txt pyyaml pytest
+          pytest tests/contracts/test_contracts.py -v
+
+  build-console:
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.console == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: console/package-lock.json
+      - name: Typecheck and build React console
+        working-directory: console
+        run: |
+          npm ci
+          npm run build
+
+  e2e-compose-smoke:
+    needs:
+      - test-platform
+      - test-anomaly
+      - test-forecast
+      - test-knowledge
+      - test-agent
+      - contract-validation
+      - build-console
+    if: |
+      always() &&
+      (needs.test-platform.result == 'success' || needs.test-platform.result == 'skipped') &&
+      (needs.test-anomaly.result == 'success' || needs.test-anomaly.result == 'skipped') &&
+      (needs.test-forecast.result == 'success' || needs.test-forecast.result == 'skipped') &&
+      (needs.test-knowledge.result == 'success' || needs.test-knowledge.result == 'skipped') &&
+      (needs.test-agent.result == 'success' || needs.test-agent.result == 'skipped') &&
+      needs.contract-validation.result == 'success' &&
+      (needs.build-console.result == 'success' || needs.build-console.result == 'skipped')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Prepare .env for Compose
+        run: |
+          cat <<'EOF' > .env
+          DB_PASSWORD=gridsense_local_pw
+          JWT_SECRET=dev_super_secret_key_change_in_prod_32chars
+          MLFLOW_TRACKING_URI=http://mlflow:5000
+          LLM_API_KEY=
+          VITE_API_BASE=
+          EOF
+      - name: Start full Docker Compose stack
+        working-directory: infra
+        run: |
+          docker compose up --build -d
+      - name: Wait for gateway and run E2E smoke suite
+        run: |
+          pip install httpx pytest
+          python -c "
+          import time, httpx
+          for _ in range(60):
+              try:
+                  r = httpx.get('http://localhost:8080/health', timeout=2.0)
+                  if r.status_code == 200:
+                      print('Gateway healthy!')
+                      break
+              except Exception:
+                  pass
+              time.sleep(3)
+          else:
+              raise SystemExit('Gateway did not become healthy in time')
+          "
+          pytest tests/e2e/test_platform_e2e.py -v
+      - name: Tear down Docker Compose stack
+        if: always()
+        working-directory: infra
+        run: docker compose down -v
