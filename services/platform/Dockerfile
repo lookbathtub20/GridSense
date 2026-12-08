@@ -4,7 +4,7 @@ WORKDIR /app
 ENV PYTHONPATH=/app
 RUN addgroup --system app && adduser --system --ingroup app app
 
-COPY requirements.txt .
+COPY requirements.txt pyproject.toml ./
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
