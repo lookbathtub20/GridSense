@@ -1,0 +1,12 @@
+fastapi==0.115.0
+uvicorn[standard]==0.30.6
+pydantic==2.9.2
+pydantic-settings==2.5.2
+sqlalchemy==2.0.35
+psycopg2-binary==2.9.9
+pandas==2.2.3
+numpy==1.26.4
+pyjwt==2.9.0
+prometheus-client==0.21.0
+mlflow-skinny==2.16.2
+tzdata==2024.2
