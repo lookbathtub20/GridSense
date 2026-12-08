@@ -1,143 +1,161 @@
+"""Batch anomaly scoring & MLflow tracking entrypoint (`python -m app.ml.pipeline`)."""
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
 import json
+from pathlib import Path
 import uuid
 import mlflow
-import numpy as np
 import pandas as pd
-from sklearn.ensemble import IsolationForest
-from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import average_precision_score
-from sklearn.preprocessing import StandardScaler
 from sqlalchemy import create_engine, text
+
 from app.core.config import settings
- 
-engine = create_engine(settings.database_url)
-FEATURE_COLS = ["mean_kwh", "load_factor", "night_day_ratio", "zero_pct", "peer_z"]
- 
- 
-def compute_meter_features(conn) -> pd.DataFrame:
-    """Compute per-meter domain features directly in SQL + pandas for speed."""
-    df = pd.read_sql(text("""
-        SELECT
-            m.meter_id,
-            m.feeder_id,
-            m.category,
-            m.sanctioned_kw,
-            AVG(r.kwh) AS mean_kwh,
-            MAX(r.kwh) AS max_kwh,
-            AVG(CASE WHEN EXTRACT(HOUR FROM r.ts_start AT TIME ZONE 'Asia/Kolkata') BETWEEN 0 AND 5 THEN r.kwh END) AS night_kwh,
-            AVG(CASE WHEN EXTRACT(HOUR FROM r.ts_start AT TIME ZONE 'Asia/Kolkata') BETWEEN 10 AND 17 THEN r.kwh END) AS day_kwh,
-            AVG(CASE WHEN r.kwh <= 0.01 THEN 1.0 ELSE 0.0 END) AS zero_pct
-        FROM meters m
-        JOIN meter_readings r ON m.meter_id = r.meter_id
-        WHERE r.is_estimated = FALSE
-        GROUP BY m.meter_id, m.feeder_id, m.category, m.sanctioned_kw
-    """), conn)
- 
-    df["load_factor"] = df["mean_kwh"] / df["max_kwh"].replace(0, np.nan)
-    df["night_day_ratio"] = df["night_kwh"] / df["day_kwh"].replace(0, np.nan)
- 
-    # Peer-group Z-score within each consumer category
-    cat_stats = df.groupby("category")["mean_kwh"].agg(["mean", "std"]).reset_index()
-    df = df.merge(cat_stats, on="category", how="left")
-    df["peer_z"] = (df["mean_kwh"] - df["mean"]) / df["std"].replace(0, 1.0)
- 
-    for col in FEATURE_COLS:
-        df[col] = df[col].fillna(0.0).replace([np.inf, -np.inf], 0.0)
-    return df
- 
- 
-def build_reasons(row: pd.Series) -> list[str]:
-    reasons = []
-    if row["zero_pct"] > 0.15:
-        reasons.append(f"High near-zero readings ({row['zero_pct']*100:.1f}%)")
-    if row["peer_z"] < -1.5:
-        reasons.append(f"Consumption far below {row['category']} peers (z={row['peer_z']:.2f})")
-    elif row["peer_z"] > 2.0:
-        reasons.append(f"Consumption spike above {row['category']} peers (z={row['peer_z']:.2f})")
-    if row["load_factor"] < 0.25:
-        reasons.append(f"Low load factor ({row['load_factor']:.2f})")
-    if row["night_day_ratio"] > 1.5:
-        reasons.append(f"Abnormal night/day ratio ({row['night_day_ratio']:.2f})")
-    return reasons or ["Multi-feature deviation from category peer group"]
- 
- 
-def run_anomaly_scoring() -> dict:
-    mlflow.set_tracking_uri(settings.mlflow_tracking_uri)
-    mlflow.set_experiment("gridsense-anomaly")
- 
-    with engine.connect() as conn:
-        df = compute_meter_features(conn)
-        labels = pd.read_sql(text("""
-            SELECT meter_id, outcome
-            FROM inspection_labels
-            WHERE outcome IN ('confirmed', 'false_positive', 'no_issue')
-        """), conn)
- 
-    # 1. Unsupervised Detector (per category)
-    unsup_scores = np.zeros(len(df))
-    for cat, idx in df.groupby("category").groups.items():
-        X_cat = StandardScaler().fit_transform(df.loc[idx, FEATURE_COLS])
-        iso = IsolationForest(n_estimators=100, contamination=0.05, random_state=42)
-        iso.fit(X_cat)
-        # Higher = more anomalous
-        unsup_scores[idx] = -iso.score_samples(X_cat)
-    df["unsup_rank"] = pd.Series(unsup_scores).rank(pct=True)
- 
-    # 2. Supervised Classifier (trained ONLY on confirmed inspection_labels)
-    lbl_map = labels.assign(y=(labels["outcome"] == "confirmed").astype(int)).groupby("meter_id")["y"].max()
-    df["y"] = df["meter_id"].map(lbl_map)
-    labeled = df[df["y"].notna()].copy()
- 
-    scaler = StandardScaler()
-    X_all = scaler.fit_transform(df[FEATURE_COLS])
-    pr_auc = 0.0
- 
-    if len(labeled) >= 10 and labeled["y"].nunique() == 2:
-        X_lbl = scaler.transform(labeled[FEATURE_COLS])
-        y_lbl = labeled["y"].astype(int).values
-        clf = LogisticRegression(class_weight="balanced", max_iter=500, random_state=42)
-        clf.fit(X_lbl, y_lbl)
-        sup_probs = clf.predict_proba(X_all)[:, 1]
-        df["sup_rank"] = pd.Series(sup_probs).rank(pct=True)
-        pr_auc = float(average_precision_score(y_lbl, clf.predict_proba(X_lbl)[:, 1]))
-        # 3. Parallel Rank Blend (60% unsupervised + 40% supervised)
-        df["score"] = 0.6 * df["unsup_rank"] + 0.4 * df["sup_rank"]
-    else:
-        df["score"] = df["unsup_rank"]
- 
-    df = df.sort_values("score", ascending=False).reset_index(drop=True)
-    df["rank"] = df.index + 1
-    df["reasons"] = df.apply(build_reasons, axis=1)
- 
-    run_id = f"run-{uuid.uuid4().hex[:8]}"
-    model_version = "anomaly-blend-v1"
- 
-    with mlflow.start_run(run_name=run_id):
-        mlflow.log_params({"blend_weights": "0.6_unsup_0.4_sup", "n_meters": len(df), "n_labels": len(labeled)})
-        mlflow.log_metrics({"labeled_pr_auc": pr_auc})
- 
-    # Write ranked scores to PostgreSQL
+from app.core.metrics import ANOMALY_PR_AUC
+from app.ml.features import FEATURES, extract_meter_features_from_db
+from app.ml.models import fit_and_score_candidates
+
+
+def run_anomaly_scoring(
+    run_id: str | None = None,
+    output_dir: str | Path | None = None,
+    cutoff_ts: str = "2024-10-01T00:00:00Z",
+    db_engine=None,
+) -> dict:
+    db_engine = db_engine or create_engine(settings.database_url)
+    out_dir = Path(output_dir or settings.anomaly_model_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    run_id = run_id or f"run-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:6]}"
+    model_version = settings.model_version
+
+    with db_engine.connect() as conn:
+        features = extract_meter_features_from_db(conn, cutoff_ts=cutoff_ts)
+        labels = pd.read_sql(
+            text(
+                """
+                SELECT meter_id, inspected_on, outcome
+                FROM public.inspection_labels
+                WHERE outcome IN ('confirmed', 'false_positive', 'no_issue')
+                """
+            ),
+            conn,
+        )
+
+    if features.empty:
+        raise RuntimeError("No meters found in public.meters; run platform ingestion first.")
+
+    scores, meta, comp_df = fit_and_score_candidates(
+        features=features,
+        labels=labels,
+        output_dir=out_dir,
+        model_version=model_version,
+    )
+
+    # Log experiment, metrics, and artifacts to MLflow (fail-soft if MLflow unreachable)
+    try:
+        mlflow.set_tracking_uri(settings.mlflow_tracking_uri)
+        exp_name = "gridsense-anomaly-v2"
+        mlflow.set_experiment(exp_name)
+        with mlflow.start_run(run_name=run_id):
+            mlflow.log_params(
+                {
+                    "model_version": model_version,
+                    "n_meters": meta["n_meters"],
+                    "n_labels": meta["n_labels"],
+                    "supervised_available": meta["supervised_available"],
+                    "blend_weights": json.dumps(meta["blend_weights"]),
+                    "cutoff_ts": cutoff_ts,
+                    "n_features": len(FEATURES),
+                }
+            )
+            mlflow.log_metrics(
+                {
+                    "cv_pr_auc": meta["cv_pr_auc"],
+                    "blend_cv_pr_auc": meta["blend_cv_pr_auc"],
+                    "precision_at_10": meta["precision_at_10"],
+                    "precision_at_25": meta["precision_at_25"],
+                }
+            )
+            mlflow.set_tag("primary_metric", str(meta["blend_cv_pr_auc"] or meta["cv_pr_auc"]))
+            mlflow.log_artifact(str(out_dir / "model.joblib"))
+            mlflow.log_artifact(str(out_dir / "model_metadata.json"))
+            if (out_dir / "candidate_comparison.csv").exists():
+                mlflow.log_artifact(str(out_dir / "candidate_comparison.csv"))
+            mlflow.sklearn.log_model(
+                sk_model=__import__("joblib").load(out_dir / "model.joblib")["isolation_forest"],
+                artifact_path="anomaly_bundle",
+                registered_model_name="gridsense-anomaly-detector",
+            )
+        client = mlflow.MlflowClient()
+        versions = client.search_model_versions("name='gridsense-anomaly-detector'")
+        if versions:
+            latest_ver = max(versions, key=lambda v: int(v.version))
+            client.set_model_version_tag(
+                "gridsense-anomaly-detector",
+                latest_ver.version,
+                "primary_metric",
+                str(meta["blend_cv_pr_auc"] or meta["cv_pr_auc"]),
+            )
+            client.set_registered_model_alias(
+                "gridsense-anomaly-detector", "champion", latest_ver.version
+            )
+    except Exception as exc:
+        print(f"Warning: MLflow logging skipped ({exc})")
+
+    ANOMALY_PR_AUC.labels(model_version=model_version).set(
+        float(meta["blend_cv_pr_auc"] or meta["cv_pr_auc"])
+    )
+
+    # Idempotent upsert into public.anomaly_scores (all 600 meters)
     records = [
         {
             "run_id": run_id,
-            "meter_id": r["meter_id"],
+            "meter_id": str(r["meter_id"]),
             "score": round(float(r["score"]), 4),
             "rank": int(r["rank"]),
             "reasons": json.dumps(r["reasons"]),
             "model_version": model_version,
         }
-        for _, r in df.iterrows()
+        for _, r in scores.iterrows()
     ]
-    with engine.begin() as conn:
-        conn.execute(text("""
-            INSERT INTO anomaly_scores (run_id, meter_id, score, rank, reasons, model_version)
-            VALUES (:run_id, :meter_id, :score, :rank, CAST(:reasons AS jsonb), :model_version)
-            ON CONFLICT (run_id, meter_id) DO NOTHING
-        """), records)
- 
-    print(f"Scored {len(records)} meters | run_id={run_id} | labeled_pr_auc={pr_auc:.3f}")
-    return {"run_id": run_id, "scored": len(records), "pr_auc": pr_auc}
- 
- 
+    with db_engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                INSERT INTO public.anomaly_scores (run_id, meter_id, score, rank, reasons, model_version, scored_at)
+                VALUES (:run_id, :meter_id, :score, :rank, CAST(:reasons AS jsonb), :model_version, now())
+                ON CONFLICT (run_id, meter_id) DO UPDATE SET
+                    score = EXCLUDED.score,
+                    rank = EXCLUDED.rank,
+                    reasons = EXCLUDED.reasons,
+                    model_version = EXCLUDED.model_version,
+                    scored_at = now()
+                """
+            ),
+            records,
+        )
+
+    print(
+        f"Scored {len(records)} meters | run_id={run_id} | model_version={model_version} "
+        f"| cv_pr_auc={meta['cv_pr_auc']:.3f} | blend_cv_pr_auc={meta['blend_cv_pr_auc']:.3f}"
+    )
+    return {
+        "run_id": run_id,
+        "model_version": model_version,
+        "scored": len(records),
+        "cv_pr_auc": meta["cv_pr_auc"],
+        "blend_cv_pr_auc": meta["blend_cv_pr_auc"],
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="GridSense Anomaly Scoring Pipeline")
+    parser.add_argument("--run-id", default=None, help="Optional explicit run_id for idempotent re-runs")
+    parser.add_argument("--output-dir", default=None, help="Artifact directory (defaults to ANOMALY_MODEL_DIR)")
+    parser.add_argument("--cutoff-ts", default="2024-10-01T00:00:00Z", help="Anti-leakage cutoff timestamp")
+    args = parser.parse_args()
+    run_anomaly_scoring(run_id=args.run_id, output_dir=args.output_dir, cutoff_ts=args.cutoff_ts)
+
+
 if __name__ == "__main__":
-    run_anomaly_scoring()
+    main()

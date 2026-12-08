@@ -1,0 +1,6 @@
+candidate,role,pr_auc_cv,precision_at_10
+Peer-group median baseline,baseline,0.3192,0.2
+Isolation Forest (per-category),unsupervised_champion,0.6813,0.6
+Local Outlier Factor (per-category),unsupervised_challenger,0.6153,0.5
+"Random Forest (supervised, inspection_labels only)",supervised_branch,0.3033,0.3
+Rank Blend (0.45 IF + 0.25 LOF + 0.30 Sup),champion_blend,0.5462,0.5
