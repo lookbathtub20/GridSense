@@ -4,6 +4,8 @@ import {
   Area,
   AreaChart,
   CartesianGrid,
+  Legend,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -37,15 +39,41 @@ export function ForecastPage() {
     queryFn: () => apiClient.getFeederAccuracy(selectedFeeder, windowParam),
   });
 
-  const chartPoints = useMemo(() => {
-    return (forecastQuery.data?.points ?? []).map((pt) => ({
-      tsLabel: new Date(pt.target_ts).toLocaleTimeString("en-IN", {
+  const { chartPoints, originKey } = useMemo(() => {
+    const formatIstAxis = (iso: string) =>
+      new Date(iso).toLocaleString("en-IN", {
         timeZone: "Asia/Kolkata",
+        day: "2-digit",
+        month: "short",
         hour: "2-digit",
         minute: "2-digit",
-      }),
-      predictedKw: Number(pt.predicted_kw.toFixed(2)),
+        hour12: false,
+      });
+
+    const historyRows = (forecastQuery.data?.history ?? []).map((pt) => ({
+      tsIso: pt.ts_start,
+      tsLabel: formatIstAxis(pt.ts_start),
+      historyKw: Number(pt.load_kw.toFixed(2)),
+      predictedKw: null as number | null,
+      isEstimated: pt.is_estimated,
     }));
+
+    const forecastRows = (forecastQuery.data?.points ?? []).map((pt) => ({
+      tsIso: pt.target_ts,
+      tsLabel: formatIstAxis(pt.target_ts),
+      historyKw: null as number | null,
+      predictedKw: Number(pt.predicted_kw.toFixed(2)),
+      isEstimated: false,
+    }));
+
+    const lastHistoryIso = historyRows.length
+      ? historyRows[historyRows.length - 1].tsIso
+      : null;
+
+    return {
+      chartPoints: [...historyRows, ...forecastRows],
+      originKey: lastHistoryIso,
+    };
   }, [forecastQuery.data]);
 
   return (
@@ -123,12 +151,13 @@ export function ForecastPage() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold text-white">
-                24h GRU Forecast — Feeder {selectedFeeder}
+                168h Input &amp; 24h GRU Forecast — Feeder {selectedFeeder}
               </h2>
               {forecastQuery.data && (
                 <p className="text-xs text-slate-400">
-                  Model {forecastQuery.data.model_version} · Source: {forecastQuery.data.source} ·
-                  Issued {formatIstTime(forecastQuery.data.issued_at)}
+                  {forecastQuery.data.history?.length ?? 0}h history → {forecastQuery.data.points.length}h forecast · Model{" "}
+                  {forecastQuery.data.model_version} · Source: {forecastQuery.data.source} · Issued{" "}
+                  {formatIstTime(forecastQuery.data.issued_at)}
                 </p>
               )}
             </div>
@@ -152,13 +181,31 @@ export function ForecastPage() {
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={chartPoints}>
                   <defs>
+                    <linearGradient id="histGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#34d399" stopOpacity={0.28} />
+                      <stop offset="95%" stopColor="#34d399" stopOpacity={0.0} />
+                    </linearGradient>
                     <linearGradient id="kwGrad" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="5%" stopColor="#38bdf8" stopOpacity={0.35} />
                       <stop offset="95%" stopColor="#38bdf8" stopOpacity={0.0} />
                     </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                  <XAxis dataKey="tsLabel" stroke="#94a3b8" tick={{ fontSize: 10 }} />
+                  <XAxis
+                    dataKey="tsIso"
+                    stroke="#94a3b8"
+                    tick={{ fontSize: 10 }}
+                    minTickGap={42}
+                    tickFormatter={(iso: string) =>
+                      new Date(iso).toLocaleString("en-IN", {
+                        timeZone: "Asia/Kolkata",
+                        day: "2-digit",
+                        month: "short",
+                        hour: "2-digit",
+                        hour12: false,
+                      })
+                    }
+                  />
                   <YAxis stroke="#94a3b8" tick={{ fontSize: 10 }} unit=" kW" />
                   <Tooltip
                     contentStyle={{
@@ -166,14 +213,41 @@ export function ForecastPage() {
                       borderColor: "#334155",
                       fontSize: 12,
                     }}
+                    labelFormatter={(iso) => `${formatIstTime(String(iso))} IST`}
+                  />
+                  <Legend wrapperStyle={{ fontSize: 11 }} />
+                  {originKey && (
+                    <ReferenceLine
+                      x={originKey}
+                      stroke="#f59e0b"
+                      strokeDasharray="4 4"
+                      label={{
+                        value: "Issued",
+                        position: "top",
+                        fill: "#fbbf24",
+                        fontSize: 10,
+                      }}
+                    />
+                  )}
+                  <Area
+                    type="monotone"
+                    dataKey="historyKw"
+                    name="168h Input Load (kW)"
+                    stroke="#34d399"
+                    fill="url(#histGrad)"
+                    strokeWidth={1.75}
+                    dot={false}
+                    connectNulls={false}
                   />
                   <Area
                     type="monotone"
                     dataKey="predictedKw"
-                    name="Predicted Load (kW)"
+                    name="24h Predicted Load (kW)"
                     stroke="#38bdf8"
                     fill="url(#kwGrad)"
-                    strokeWidth={2}
+                    strokeWidth={2.25}
+                    dot={false}
+                    connectNulls={false}
                   />
                 </AreaChart>
               </ResponsiveContainer>
@@ -213,7 +287,7 @@ export function ForecastPage() {
                   <tr className="bg-sky-950/30 font-semibold text-sky-200">
                     <td className="px-3 py-2">GRU Champion</td>
                     <td className="px-3 py-2 font-mono">
-                      {(accuracyQuery.data.wape * 100).toFixed(2)}%
+                      {accuracyQuery.data.wape.toFixed(2)}%
                     </td>
                     <td className="px-3 py-2 font-mono">{accuracyQuery.data.rmse.toFixed(2)}</td>
                     <td className="px-3 py-2 font-mono">{accuracyQuery.data.mae.toFixed(2)}</td>
@@ -221,7 +295,7 @@ export function ForecastPage() {
                   {Object.entries(accuracyQuery.data.baselines).map(([name, m]) => (
                     <tr key={name} className="text-slate-300">
                       <td className="px-3 py-2 capitalize">{name.replace(/_/g, " ")}</td>
-                      <td className="px-3 py-2 font-mono">{(m.wape * 100).toFixed(2)}%</td>
+                      <td className="px-3 py-2 font-mono">{m.wape.toFixed(2)}%</td>
                       <td className="px-3 py-2 font-mono">{m.rmse.toFixed(2)}</td>
                       <td className="px-3 py-2 font-mono">{m.mae.toFixed(2)}</td>
                     </tr>

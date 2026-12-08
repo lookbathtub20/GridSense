@@ -34,6 +34,8 @@ def test_forecast_ok(client, auth):
     r = client.get("/api/v1/forecast/F01?horizon=12", headers=auth)
     body = r.json()
     assert r.status_code == 200 and len(body["points"]) == 12
+    assert len(body["history"]) == 168
+    assert body["history"][-1]["ts_start"] <= body["points"][0]["target_ts"]
     assert body["model_version"] == "test-v1" and all(p["predicted_kw"] >= 0 for p in body["points"])
     assert r.headers["X-Request-ID"]
 

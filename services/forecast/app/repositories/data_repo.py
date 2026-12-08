@@ -32,6 +32,19 @@ class DataRepo:
         v = df.iloc[0, 0]
         return None if pd.isna(v) else pd.Timestamp(v).tz_convert("UTC")
 
+    def latest_weather_ts(self, zone: str) -> pd.Timestamp | None:
+        df = self._q("SELECT max(ts_start) AS ts FROM weather WHERE zone = :z AND temp_c IS NOT NULL", z=zone)
+        v = df.iloc[0, 0]
+        return None if pd.isna(v) else pd.Timestamp(v).tz_convert("UTC")
+
+    def latest_forecast_ts(self, feeder_id: str, model_version: str) -> pd.Timestamp | None:
+        df = self._q(
+            "SELECT max(target_ts) AS ts FROM forecasts WHERE feeder_id = :f AND model_version = :v",
+            f=feeder_id, v=model_version,
+        )
+        v = df.iloc[0, 0]
+        return None if pd.isna(v) else pd.Timestamp(v).tz_convert("UTC")
+
     def load_series(self, feeder_id: str, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
         df = self._q("""SELECT ts_start, load_kw, is_estimated FROM clean_load
                         WHERE feeder_id = :f AND ts_start >= :s AND ts_start <= :e""",

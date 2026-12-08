@@ -53,3 +53,17 @@ def test_missing_future_weather_degrades(bundle, repo):
     repo.wx = repo.wx.loc[:origin]                                    # no weather for the target day
     _, notes, degraded = svc.compute_points("F01", origin)
     assert degraded and "persistence" in notes[0]
+
+
+def test_utc_hour_start_alignment(bundle, repo):
+    idx_utc = pd.date_range("2024-09-01 00:00", periods=24 * 30, freq="h", tz="UTC")
+    rng = np.random.default_rng(1)
+    repo.frames = {
+        f: pd.DataFrame({"load_kw": 50.0 + rng.normal(0, 1, len(idx_utc)), "is_estimated": False}, index=idx_utc)
+        for f in bundle.cfg["feeders"]
+    }
+    repo.wx = pd.DataFrame({"temp_c": 27.0, "humidity_pct": 70.0}, index=idx_utc)
+    svc = make_service(bundle, repo)
+    fc = svc.get_forecast("F01", horizon=24)
+    assert fc.issued_at.minute == 0
+    assert len(fc.points) == 24

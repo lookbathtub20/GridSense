@@ -7,7 +7,7 @@ import pandas as pd
 from app.core.errors import ApiError
 from app.ml.bundle import ModelBundle
 from app.ml.inference import IST, build_inputs, predict
-from app.schemas.forecast import (Accuracy, AccuracyMetrics, Forecast, ForecastSummary, Point, SummaryItem)
+from app.schemas.forecast import (Accuracy, AccuracyMetrics, Forecast, ForecastSummary, HistoryPoint, Point, SummaryItem)
 
 HOUR = pd.Timedelta(hours=1)
 
@@ -29,32 +29,47 @@ class ForecastService:
             raise ApiError(404, "unknown_feeder", f"Unknown feeder '{feeder_id}'")
         return zone
 
+    def _align_to_repo(self, ts: pd.Timestamp, ref: pd.Timestamp | None) -> pd.Timestamp:
+        utc = pd.Timestamp(ts).tz_convert("UTC")
+        if ref is not None and pd.Timestamp(ref).tz_convert("UTC").minute == 0 and utc.minute != 0:
+            # DB stores UTC hour-starts (:00 UTC = :30 IST); snap 23:00 IST (17:30 UTC) -> 22:30 IST (17:00 UTC).
+            return utc.floor("h")
+        return utc
+
     def default_origin(self, feeder_id: str) -> pd.Timestamp:
+        zone = self._zone(feeder_id)
         last = self.repo.latest_load_ts(feeder_id)
         if last is None:
             raise ApiError(409, "no_data", f"No load data for {feeder_id}")
+        latest_wx = self.repo.latest_weather_ts(zone) if hasattr(self.repo, "latest_weather_ts") else None
+        if latest_wx is not None and latest_wx < last:
+            last = latest_wx
         last_ist = pd.Timestamp(last).tz_convert(IST)
-        cand = last_ist.normalize() + pd.Timedelta(hours=23)
-        if cand > last_ist:
+        cand = self._align_to_repo(last_ist.normalize() + pd.Timedelta(hours=23), last)
+        if cand > last:
             cand -= pd.Timedelta(days=1)
         return cand.tz_convert("UTC")
+
+    def _load_history_window(self, feeder_id: str, origin: pd.Timestamp, strict: bool = True):
+        hist = pd.date_range(end=origin, periods=self.L, freq="h")
+        raw = self.repo.load_series(feeder_id, hist[0], origin)
+        load = raw["load_kw"].reindex(hist)
+        est_raw = raw["is_estimated"].reindex(hist)
+        est = est_raw.where(est_raw.notna(), False).astype(bool)
+        filled = load.interpolate(limit=self.max_gap, limit_direction="both")
+        missing = int(filled.isna().sum())
+        if strict and missing:
+            raise ApiError(409, "insufficient_history",
+                           f"{missing} of {self.L} history hours are missing or in gaps longer than {self.max_gap}h")
+        est = est | load.isna()
+        return hist, filled, est
 
     # ---- inference (no HTTP types)
     def compute_points(self, feeder_id: str, origin: pd.Timestamp):
         zone = self._zone(feeder_id)
         L, H = self.L, self.H
-        hist = pd.date_range(end=origin, periods=L, freq="h")
+        hist, filled, est = self._load_history_window(feeder_id, origin, strict=True)
         fut = pd.date_range(start=origin + HOUR, periods=H, freq="h")
-
-        raw = self.repo.load_series(feeder_id, hist[0], origin)
-        load = raw["load_kw"].reindex(hist)
-        est = raw["is_estimated"].reindex(hist).fillna(False).astype(bool)
-        filled = load.interpolate(limit=self.max_gap, limit_direction="both")
-        missing = int(filled.isna().sum())
-        if missing:
-            raise ApiError(409, "insufficient_history",
-                           f"{missing} of {L} history hours are missing or in gaps longer than {self.max_gap}h")
-        est = est | load.isna()
 
         notes, degraded = [], False
         all_idx = hist.append(fut)
@@ -87,8 +102,17 @@ class ForecastService:
             series, notes, degraded = self.compute_points(feeder_id, origin)
             source = "on_demand"
         series = series.iloc[:horizon]
+        _, filled_hist, est_hist = self._load_history_window(feeder_id, origin, strict=False)
+        history = [
+            HistoryPoint(
+                ts_start=ts.to_pydatetime(),
+                load_kw=round(max(float(v), 0.0), 2),
+                is_estimated=bool(est_hist.loc[ts]),
+            )
+            for ts, v in filled_hist.dropna().items()
+        ]
         return Forecast(feeder_id=feeder_id, model_version=self.bundle.version, issued_at=origin.to_pydatetime(),
-                        source=source, degraded=degraded, notes=notes,
+                        source=source, degraded=degraded, notes=notes, history=history,
                         points=[Point(target_ts=ts.to_pydatetime(), predicted_kw=round(float(v), 2))
                                 for ts, v in series.items()])
 
@@ -96,7 +120,12 @@ class ForecastService:
         items, unavailable, days = [], [], []
         for f in self.bundle.cfg["feeders"]:
             try:
-                fc = self.get_forecast(f, self.H, origin_for_day(day) if day else None)
+                origin = (
+                    self._align_to_repo(origin_for_day(day), self.repo.latest_load_ts(f))
+                    if day
+                    else None
+                )
+                fc = self.get_forecast(f, self.H, origin)
             except ApiError:
                 unavailable.append(f)
                 continue
@@ -116,6 +145,13 @@ class ForecastService:
         end = self.repo.latest_load_ts(feeder_id)
         if end is None:
             raise ApiError(409, "no_data", f"No load data for {feeder_id}")
+        latest_fc = (
+            self.repo.latest_forecast_ts(feeder_id, self.bundle.version)
+            if hasattr(self.repo, "latest_forecast_ts")
+            else None
+        )
+        if latest_fc is not None and latest_fc < end:
+            end = latest_fc
         start = end - (hours - 1) * HOUR
         preds = self.repo.read_forecast(feeder_id, start, end, self.bundle.version)["predicted_kw"]
         if preds.empty:

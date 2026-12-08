@@ -13,6 +13,12 @@ class Point(ApiModel):
     predicted_kw: float = Field(ge=0)
 
 
+class HistoryPoint(ApiModel):
+    ts_start: datetime
+    load_kw: float = Field(ge=0)
+    is_estimated: bool = False
+
+
 class Forecast(ApiModel):
     feeder_id: str
     model_version: str
@@ -20,6 +26,7 @@ class Forecast(ApiModel):
     source: Literal["database", "on_demand"]
     degraded: bool = False
     notes: list[str] = Field(default_factory=list)
+    history: list[HistoryPoint] = Field(default_factory=list)
     points: list[Point]
 
 

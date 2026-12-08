@@ -100,6 +100,12 @@ export interface FeedbackOut {
 }
 
 // ---------- Forecasting ----------
+export interface HistoryPoint {
+  ts_start: string;
+  load_kw: number;
+  is_estimated: boolean;
+}
+
 export interface ForecastPoint {
   target_ts: string;
   predicted_kw: number;
@@ -112,6 +118,7 @@ export interface ForecastOut {
   source: "database" | "on_demand";
   degraded: boolean;
   notes: string[];
+  history?: HistoryPoint[];
   points: ForecastPoint[];
 }
 
