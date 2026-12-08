@@ -20,3 +20,17 @@ scrape_configs:
       - targets: ["anomaly-api:8000"]
         labels:
           service: anomaly
+
+  - job_name: forecast-api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["forecast-api:8000"]
+        labels:
+          service: forecast
+
+  - job_name: knowledge-api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["knowledge-api:8000"]
+        labels:
+          service: knowledge

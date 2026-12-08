@@ -1,0 +1,429 @@
+{
+ "model": {
+  "version": "gru-d0f6d74b4d5f",
+  "weights_sha256": "a1af6095ef773175",
+  "parameters": 165144,
+  "state_dict_shapes": {
+   "emb.weight": [
+    12,
+    8
+   ],
+   "gru.weight_ih_l0": [
+    288,
+    17
+   ],
+   "gru.weight_hh_l0": [
+    288,
+    96
+   ],
+   "gru.bias_ih_l0": [
+    288
+   ],
+   "gru.bias_hh_l0": [
+    288
+   ],
+   "gru.weight_ih_l1": [
+    288,
+    96
+   ],
+   "gru.weight_hh_l1": [
+    288,
+    96
+   ],
+   "gru.bias_ih_l1": [
+    288
+   ],
+   "gru.bias_hh_l1": [
+    288
+   ],
+   "head.0.weight": [
+    256,
+    272
+   ],
+   "head.0.bias": [
+    256
+   ],
+   "head.3.weight": [
+    24,
+    256
+   ],
+   "head.3.bias": [
+    24
+   ]
+  },
+  "architecture": "Embedding(12,8) + 2-layer GRU(hid 96, dropout .2) + MLP head -> 24 outputs (direct)",
+  "feature_layout": {
+   "past_9": [
+    "load",
+    "temp",
+    "humidity",
+    "hour_sin",
+    "hour_cos",
+    "dow_sin",
+    "dow_cos",
+    "holiday",
+    "is_estimated"
+   ],
+   "future_7": [
+    "temp",
+    "humidity",
+    "hour_sin",
+    "hour_cos",
+    "dow_sin",
+    "dow_cos",
+    "holiday"
+   ]
+  },
+  "issue_rule": "23:00 IST on D-1 forecasts IST day D (24 hours)",
+  "L": 168,
+  "H": 24
+ },
+ "training": {
+  "train_end": "2024-09-01",
+  "epochs_run": 30,
+  "best_epoch": 28,
+  "best_val_mae_scaled": 0.09014562517404556,
+  "train_minutes": 5.3,
+  "loss": "huber(1.0)",
+  "optimizer": "AdamW lr 2e-3 wd 1e-4, ReduceLROnPlateau",
+  "clip": 1.0,
+  "batch": 512,
+  "weather_noise_in_training": "temp +-1.5C, humidity +-6%",
+  "seed": 42,
+  "device": "cuda",
+  "windows": {
+   "train": 162156,
+   "val": 7778,
+   "holdout_daily": 323
+  }
+ },
+ "scaling": {
+  "mu": [
+   38.18,
+   82.961,
+   75.558,
+   37.506,
+   27.257,
+   25.547,
+   38.43,
+   72.872,
+   59.118,
+   125.579,
+   83.152,
+   145.99
+  ],
+  "sd": [
+   12.631,
+   25.753,
+   23.586,
+   12.142,
+   9.867,
+   9.449,
+   20.096,
+   30.594,
+   23.217,
+   43.73,
+   31.614,
+   48.305
+  ],
+  "t_mu": 26.475283816164648,
+  "t_sd": 4.262166298448526,
+  "h_mu": 75.14482931882867,
+  "h_sd": 11.512319641180667
+ },
+ "cleaning_rules_used": {
+  "mask_outages": true,
+  "impossible_load": "<=0 or >1.5x rated -> NaN",
+  "gap_fill_max_hours": 2,
+  "weather_valid_temp_c": [
+   5,
+   48
+  ],
+  "F_to_C": true,
+  "MW_to_kW": true,
+  "extra_holidays_guess": [
+   "2024-10-02",
+   "2024-10-12",
+   "2024-10-31",
+   "2024-11-01",
+   "2024-12-25"
+  ],
+  "holidays_total": 24
+ },
+ "holdout_sep2024": {
+  "overall": {
+   "naive24": {
+    "WAPE_%": 11.16,
+    "MAE_kW": 7.34,
+    "RMSE_kW": 13.69
+   },
+   "naive168": {
+    "WAPE_%": 6.99,
+    "MAE_kW": 4.6,
+    "RMSE_kW": 8.6
+   },
+   "ridge": {
+    "WAPE_%": 4.33,
+    "MAE_kW": 2.84,
+    "RMSE_kW": 4.25
+   },
+   "gru": {
+    "WAPE_%": 3.66,
+    "MAE_kW": 2.4,
+    "RMSE_kW": 3.65
+   },
+   "ridge_nwx": {
+    "WAPE_%": 4.56,
+    "MAE_kW": 2.99,
+    "RMSE_kW": 4.43
+   },
+   "gru_nwx": {
+    "WAPE_%": 3.68,
+    "MAE_kW": 2.42,
+    "RMSE_kW": 3.67
+   }
+  },
+  "per_feeder_wape": {
+   "F01": {
+    "gru": 3.7749377055804527,
+    "ridge": 4.383741353008818,
+    "naive168": 5.857274883036888,
+    "gru_bias_kw": -0.2247239350375958
+   },
+   "F02": {
+    "gru": 5.090309168249614,
+    "ridge": 5.293899646885878,
+    "naive168": 8.908060084505493,
+    "gru_bias_kw": -0.7049169052886188
+   },
+   "F03": {
+    "gru": 3.438464706180719,
+    "ridge": 3.7960418486200105,
+    "naive168": 6.425062858352056,
+    "gru_bias_kw": -0.5788726232351769
+   },
+   "F04": {
+    "gru": 4.825585863921354,
+    "ridge": 4.6506728248459694,
+    "naive168": 7.001405063322574,
+    "gru_bias_kw": 0.40291083156793317
+   },
+   "F05": {
+    "gru": 3.3261930682756202,
+    "ridge": 4.814629504936439,
+    "naive168": 5.439207418079912,
+    "gru_bias_kw": -0.10577243259305602
+   },
+   "F06": {
+    "gru": 2.600893686385019,
+    "ridge": 7.602988553106424,
+    "naive168": 3.5950642754568727,
+    "gru_bias_kw": -0.024246871274176723
+   },
+   "F07": {
+    "gru": 3.342915354201572,
+    "ridge": 4.472910136578253,
+    "naive168": 6.497610383453016,
+    "gru_bias_kw": -0.14362016955634618
+   },
+   "F08": {
+    "gru": 3.4461037323132557,
+    "ridge": 4.315959299715346,
+    "naive168": 6.67698030067082,
+    "gru_bias_kw": -0.2586275174269658
+   },
+   "F09": {
+    "gru": 3.8062400650954995,
+    "ridge": 4.223728615697821,
+    "naive168": 7.5118743271056,
+    "gru_bias_kw": 0.11063863547849738
+   },
+   "F10": {
+    "gru": 3.493825079052916,
+    "ridge": 4.051112148541751,
+    "naive168": 6.924990364846466,
+    "gru_bias_kw": -0.09741085485669228
+   },
+   "F11": {
+    "gru": 3.144537420332829,
+    "ridge": 3.396000388060387,
+    "naive168": 5.975036595993278,
+    "gru_bias_kw": 0.13525375621807206
+   },
+   "F12": {
+    "gru": 3.3853778973280777,
+    "ridge": 4.12549514964869,
+    "naive168": 8.48665295501125,
+    "gru_bias_kw": -1.1499566015835725
+   }
+  },
+  "holiday_vs_normal_wape": {
+   "False": {
+    "naive168": 6.046205879233354,
+    "ridge": 3.985327289897821,
+    "gru": 3.6332164061858276
+   },
+   "True": {
+    "naive168": 52.703197841763895,
+    "ridge": 20.788681862652577,
+    "gru": 4.868955769187346
+   }
+  },
+  "peak": {
+   "feeder_days": 323,
+   "peak_kw_wape_gru": 3.8268985229116237,
+   "peak_kw_wape_ridge": 4.410628786130552,
+   "peak_hour_within_1h_gru": 0.7461300309597523
+  },
+  "seed_wapes": {
+   "42": 3.6583388706688904
+  },
+  "seed_mean_std": [
+   3.6583388706688904,
+   0.0
+  ]
+ },
+ "checks": {
+  "outage_behaviour": {
+   "hours_compared": 57,
+   "median_load_vs_same_hour_last_week": 0.9932393277960209,
+   "share_below_0.5": 0.0
+  },
+  "timezone": {
+   "load_peak_hour_IST_by_feeder": {
+    "F01": 18,
+    "F02": 16,
+    "F03": 16,
+    "F04": 19,
+    "F05": 19,
+    "F06": 19,
+    "F07": 14,
+    "F08": 14,
+    "F09": 16,
+    "F10": 14,
+    "F11": 14,
+    "F12": 16
+   },
+   "temp_peak_hour_IST_by_zone": {
+    "Z1": 14,
+    "Z2": 14,
+    "Z3": 14,
+    "Z4": 14
+   },
+   "note": "temp peak should be ~13-16; feeders F10-F12 (dd/mm/yyyy) and weather were ASSUMED to be IST"
+  },
+  "data": {
+   "first_ts_IST": "2023-01-01 00:00:00",
+   "last_ts_IST": "2024-09-30 23:00:00",
+   "hours": 15336,
+   "valid_load_share": {
+    "F01": 0.9988,
+    "F02": 0.9987,
+    "F03": 0.9992,
+    "F04": 0.9988,
+    "F05": 0.9993,
+    "F06": 0.9986,
+    "F07": 0.9988,
+    "F08": 0.9989,
+    "F09": 0.999,
+    "F10": 0.9911,
+    "F11": 0.9982,
+    "F12": 0.9983
+   },
+   "estimated_share": {
+    "F01": 0.0125,
+    "F02": 0.0116,
+    "F03": 0.011,
+    "F04": 0.0118,
+    "F05": 0.0117,
+    "F06": 0.0116,
+    "F07": 0.0113,
+    "F08": 0.0113,
+    "F09": 0.0117,
+    "F10": 0.0101,
+    "F11": 0.0117,
+    "F12": 0.0112
+   },
+   "temp_c_range": [
+    9.415789,
+    39.47522
+   ],
+   "humidity_range": [
+    39.47754,
+    100.0
+   ]
+  }
+ },
+ "serving": {
+  "cpu_latency_ms_one_forecast": 18.31,
+  "weights_mb": 0.66
+ },
+ "env": {
+  "python": "3.13.16",
+  "torch": "2.14.1+cu130",
+  "numpy": "2.4.6",
+  "pandas": "2.2.3"
+ },
+ "rolling_origin_wape": [
+  {
+   "cutoff": "2024-04-01",
+   "days": 30,
+   "naive24": 14.577,
+   "naive168": 12.05,
+   "ridge": 4.961,
+   "gru": 3.942,
+   "ridge_nwx": 5.19,
+   "gru_nwx": 3.971
+  },
+  {
+   "cutoff": "2024-05-01",
+   "days": 31,
+   "naive24": 9.061,
+   "naive168": 5.32,
+   "ridge": 3.991,
+   "gru": 3.943,
+   "ridge_nwx": 4.335,
+   "gru_nwx": 3.968
+  },
+  {
+   "cutoff": "2024-06-01",
+   "days": 30,
+   "naive24": 9.06,
+   "naive168": 5.025,
+   "ridge": 3.821,
+   "gru": 3.693,
+   "ridge_nwx": 4.182,
+   "gru_nwx": 3.714
+  },
+  {
+   "cutoff": "2024-07-01",
+   "days": 31,
+   "naive24": 8.934,
+   "naive168": 4.873,
+   "ridge": 3.875,
+   "gru": 3.796,
+   "ridge_nwx": 4.247,
+   "gru_nwx": 3.819
+  },
+  {
+   "cutoff": "2024-08-01",
+   "days": 31,
+   "naive24": 11.704,
+   "naive168": 7.645,
+   "ridge": 4.323,
+   "gru": 3.763,
+   "ridge_nwx": 4.507,
+   "gru_nwx": 3.791
+  },
+  {
+   "cutoff": "2024-09-01",
+   "days": 30,
+   "naive24": 11.338,
+   "naive168": 6.935,
+   "ridge": 4.326,
+   "gru": 3.724,
+   "ridge_nwx": 4.69,
+   "gru_nwx": 3.749
+  }
+ ]
+}
