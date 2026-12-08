@@ -1,7 +1,7 @@
 """Hybrid RAG PDF ingestion (`python -m app.rag.ingest`).
 
 Parses SOP PDFs, explicitly excludes superseded/obsolete versions, chunks by section/page,
-and builds a Hybrid Dense (sentence-transformers) + Sparse BM25 index.
+and builds a Hybrid Dense (sentence-transformers) + Sparse BM25 (rank_bm25) index.
 """
 from __future__ import annotations
 
@@ -9,11 +9,13 @@ import argparse
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import pickle
 import re
 from typing import Callable
 
 import numpy as np
 from pypdf import PdfReader
+from rank_bm25 import BM25Okapi
 
 from app.core.config import resolve_docs_dir, settings
 
@@ -26,11 +28,12 @@ _TOKEN_RE = re.compile(r"[a-z0-9]+")
 
 
 def tokenize(text: str) -> list[str]:
+    """Lowercase alphanumeric tokenizer used consistently for BM25 indexing and querying."""
     return _TOKEN_RE.findall(text.lower())
 
 
 def _parse_version_tuple(ver: str) -> tuple[int, ...]:
-    parts = []
+    parts: list[int] = []
     for tok in str(ver).split("."):
         try:
             parts.append(int(tok))
@@ -40,6 +43,7 @@ def _parse_version_tuple(ver: str) -> tuple[int, ...]:
 
 
 def extract_doc_metadata(pdf_path: Path, first_page_text: str) -> dict:
+    """Extract SOP metadata and detect superseded/obsolete documents."""
     stem = pdf_path.stem
     m = _HEADER_DOC_RE.search(first_page_text)
     if m:
@@ -53,7 +57,11 @@ def extract_doc_metadata(pdf_path: Path, first_page_text: str) -> dict:
         ver_m = re.search(r"_v([0-9.]+)", stem, re.IGNORECASE)
         version = ver_m.group(1) if ver_m else "1.0"
         effective = "unknown"
-        status_raw = "SUPERSEDED" if "SUPERSEDED" in stem.upper() or "OBSOLETE" in stem.upper() else "Current"
+        status_raw = (
+            "SUPERSEDED"
+            if any(k in stem.upper() for k in ("SUPERSEDED", "OBSOLETE", "WITHDRAWN", "RETIRED"))
+            else "Current"
+        )
 
     is_superseded = any(
         kw in (pdf_path.name.upper() + " " + status_raw.upper())
@@ -61,13 +69,13 @@ def extract_doc_metadata(pdf_path: Path, first_page_text: str) -> dict:
     )
     status = "superseded" if is_superseded else "current"
 
-    # Extract clean title from header line or filename
     lines = [ln.strip() for ln in first_page_text.splitlines() if ln.strip()]
-    doc_title = stem.replace("_", " ")
+    doc_title = " ".join(stem.replace("_", " ").split())
     if lines and "|" in lines[0]:
-        segs = [s.strip() for s in lines[0].split("|")]
-        if len(segs) >= 2:
+        segs = [" ".join(s.strip().split()) for s in lines[0].split("|")]
+        if len(segs) >= 2 and segs[1]:
             doc_title = segs[1]
+
     return {
         "doc_id": doc_id,
         "doc_title": doc_title,
@@ -78,21 +86,16 @@ def extract_doc_metadata(pdf_path: Path, first_page_text: str) -> dict:
     }
 
 
-def chunk_page_by_sections(
-    page_text: str,
-    page_num: int,
-    meta: dict,
-) -> list[dict]:
-    """Split a PDF page into cohesive section-aware chunks with exact metadata."""
+def chunk_page_by_sections(page_text: str, page_num: int, meta: dict) -> list[dict]:
+    """Split a PDF page into section-aware chunks with exact page, section, and chunk_id metadata."""
     lines = [ln.strip() for ln in page_text.splitlines() if ln.strip()]
-    # Drop boilerplate running header/footer lines
     body_lines = [
         ln
         for ln in lines
         if not ln.startswith("GridSense Distribution Co.")
         and not ln.startswith("Fictional training document.")
         and ln != f"Page {page_num}"
-        and not _HEADER_DOC_RE.match(ln)
+        and not _HEADER_DOC_RE.search(ln)
     ]
     if body_lines and body_lines[0].lower() in meta["doc_title"].lower():
         body_lines = body_lines[1:]
@@ -119,6 +122,7 @@ def chunk_page_by_sections(
             continue
         sec_num = section.split(".")[0].strip() if "." in section else str(sec_idx)
         chunk_id = f"{meta['doc_id']}-v{meta['version']}-p{page_num}-s{sec_num}"
+        full_text = f"{section}: {sec_text}"
         chunks.append(
             {
                 "chunk_id": chunk_id,
@@ -130,15 +134,16 @@ def chunk_page_by_sections(
                 "section": section,
                 "page": page_num,
                 "source_file": meta["source_file"],
-                "text": f"{section}: {sec_text}",
+                "text": full_text,
                 "snippet": sec_text[:280],
+                "tokens": tokenize(f"{meta['doc_title']} {full_text}"),
             }
         )
     return chunks
 
 
 def parse_sop_directory(docs_dir: Path) -> tuple[list[dict], list[dict]]:
-    """Parse all PDFs in docs_dir, excluding superseded/obsolete SOPs."""
+    """Parse all PDFs in docs_dir, explicitly excluding superseded/obsolete SOPs."""
     pdf_files = sorted(docs_dir.glob("*.pdf"))
     if not pdf_files:
         raise FileNotFoundError(f"No PDF documents found in {docs_dir}")
@@ -161,7 +166,7 @@ def parse_sop_directory(docs_dir: Path) -> tuple[list[dict], list[dict]]:
             doc_chunks.extend(chunk_page_by_sections(ptext, page_num, meta))
         parsed_docs.append((meta, doc_chunks))
 
-    # Deduplicate by doc_id keeping only the latest version if multiple non-superseded versions exist
+    # Deduplicate by doc_id keeping only the latest version if multiple current files share an ID
     latest_by_id: dict[str, tuple[dict, list[dict]]] = {}
     for meta, doc_chunks in parsed_docs:
         did = meta["doc_id"]
@@ -191,6 +196,7 @@ def build_hybrid_index(
     index_dir: Path | None = None,
     embed_fn: Callable[[list[str]], np.ndarray] | None = None,
 ) -> dict:
+    """Build and persist Hybrid Dense (embeddings) + Sparse BM25 index artifacts."""
     docs_path = docs_dir or resolve_docs_dir(settings.docs_dir)
     out_dir = Path(index_dir or settings.index_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -209,8 +215,13 @@ def build_hybrid_index(
     else:
         embeddings = np.asarray(embed_fn(texts), dtype=np.float32)
 
+    bm25_corpus = [c["tokens"] for c in chunks]
+    bm25 = BM25Okapi(bm25_corpus)
+
     (out_dir / "chunks.json").write_text(json.dumps(chunks, indent=2), encoding="utf-8")
     np.save(out_dir / "embeddings.npy", embeddings)
+    with (out_dir / "bm25_index.pkl").open("wb") as fh:
+        pickle.dump(bm25, fh)
 
     manifest = {
         "index_version": settings.index_version,

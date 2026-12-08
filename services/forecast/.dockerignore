@@ -1,0 +1,7 @@
+tests
+notebooks
+training
+dev_data
+__pycache__
+*.pyc
+.pytest_cache

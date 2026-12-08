@@ -1,14 +1,19 @@
-# console: the React application
+# GridSense Operator Control Room Console
 
-One application, one panel per squad. React with TypeScript (strict), built with Vite.
+React 18 + TypeScript (strict) + Vite + Tailwind CSS + TanStack Query frontend routed at `/` through `infra/nginx.conf`.
 
-| Panel | Owner | Folder |
-|---|---|---|
-| Shell, Operator Home, Platform Health | Platform | `src/app/`, `src/features/platform/` |
-| Anomaly Inbox | Anomaly | `src/features/anomalies/` |
-| Forecast Explorer | Forecast | `src/features/forecast/` |
-| Knowledge Assistant | Knowledge | `src/features/knowledge/` |
-| Operations Console | Agent | `src/features/operations/` |
+## Views
 
-Shared pieces (`src/api/` typed client, `src/shared/` components) are owned by Platform, and any squad may propose changes by pull request.
-Read Section 7 of the brief. Every view must handle loading, error, empty and degraded states.
+- **Operator Home & Operations Triage (`src/features/operations/`)**: Executive KPIs, complaint triage runner, deterministic priority breakdown, cited SOP steps, and one-click Human Approval Gate.
+- **Anomaly Inbox (`src/features/anomalies/`)**: Ranked meter suspects table, feeder filter, 168h meter vs. peer-band chart, and field inspection feedback form.
+- **Forecast Explorer (`src/features/forecast/`)**: 12-feeder peak summary cards, 24h GRU forecast curve, and rolling WAPE/RMSE baseline comparison.
+- **Knowledge Assistant (`src/features/knowledge/`)**: SOP Q&A with clickable `[doc_title, page, chunk_id]` citations and explicit refusal states.
+- **Platform Health & MLOps (`src/features/platform/`)**: Azurite Bronze blob stats, Silver/Gold ingestion & quarantine metrics, PSI drift badges, MLflow champion/challenger registry, and links to Grafana (`:3001`), MLflow (`:5000`), and Prometheus (`:9090`).
+
+## Local Development & Build
+
+```bash
+cd console
+npm install
+npm run build
+```

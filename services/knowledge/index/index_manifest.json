@@ -1,0 +1,158 @@
+{
+  "index_version": "hybrid-rag-v1",
+  "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+  "reranker_model": "cross-encoder/ms-marco-MiniLM-L-6-v2",
+  "created_at": "2026-12-08T09:11:49.419055+00:00",
+  "docs_dir": "..\\..\\data\\raw\\documents",
+  "n_chunks": 37,
+  "active_documents": [
+    {
+      "doc_id": "GUIDE-01",
+      "doc_title": "GUIDE-01 Distribution Transformer Maintenance Guide",
+      "version": "1.0",
+      "effective": "2023-01-01",
+      "status": "current",
+      "source_file": "GUIDE-01_distribution_transformer_maintenance.pdf"
+    },
+    {
+      "doc_id": "SOP-01",
+      "doc_title": "SOP-01 Outage Complaint Handling",
+      "version": "1.0",
+      "effective": "2024-01-01",
+      "status": "current",
+      "source_file": "SOP-01_outage_complaint_handling_v1.0.pdf"
+    },
+    {
+      "doc_id": "SOP-02",
+      "doc_title": "SOP-02 Feeder Trip Response",
+      "version": "2.0",
+      "effective": "2024-06-01",
+      "status": "current",
+      "source_file": "SOP-02_feeder_trip_response_v2.0.pdf"
+    },
+    {
+      "doc_id": "SOP-03",
+      "doc_title": "SOP-03 Safety Hazard Response",
+      "version": "1.1",
+      "effective": "2024-02-01",
+      "status": "current",
+      "source_file": "SOP-03_safety_hazard_response_v1.1.pdf"
+    },
+    {
+      "doc_id": "SOP-04",
+      "doc_title": "SOP-04 Meter Inspection and Suspected Tampering",
+      "version": "1.0",
+      "effective": "2024-03-01",
+      "status": "current",
+      "source_file": "SOP-04_meter_inspection_and_tampering_v1.0.pdf"
+    },
+    {
+      "doc_id": "SOP-05",
+      "doc_title": "SOP-05 Transformer Overload and Load Management",
+      "version": "1.0",
+      "effective": "2023-06-01",
+      "status": "current",
+      "source_file": "SOP-05_transformer_overload_and_load_management_v1.0.pdf"
+    },
+    {
+      "doc_id": "SOP-06",
+      "doc_title": "SOP-06 Planned Maintenance Notification",
+      "version": "1.0",
+      "effective": "2023-06-01",
+      "status": "current",
+      "source_file": "SOP-06_planned_maintenance_notification_v1.0.pdf"
+    },
+    {
+      "doc_id": "STD-01",
+      "doc_title": "STD-01 Service Standards",
+      "version": "1.0",
+      "effective": "2023-01-01",
+      "status": "current",
+      "source_file": "STD-01_service_standards.pdf"
+    }
+  ],
+  "excluded_documents": [
+    {
+      "doc_id": "SOP-02",
+      "doc_title": "SOP-02 Feeder Trip Response",
+      "version": "1.0",
+      "effective": "2023-01-01",
+      "status": "superseded",
+      "source_file": "SOP-02_feeder_trip_response_v1.0_SUPERSEDED.pdf"
+    }
+  ],
+  "documents": [
+    {
+      "doc_id": "GUIDE-01",
+      "doc_title": "GUIDE-01 Distribution Transformer Maintenance Guide",
+      "version": "1.0",
+      "effective": "2023-01-01",
+      "status": "current",
+      "source_file": "GUIDE-01_distribution_transformer_maintenance.pdf"
+    },
+    {
+      "doc_id": "SOP-01",
+      "doc_title": "SOP-01 Outage Complaint Handling",
+      "version": "1.0",
+      "effective": "2024-01-01",
+      "status": "current",
+      "source_file": "SOP-01_outage_complaint_handling_v1.0.pdf"
+    },
+    {
+      "doc_id": "SOP-02",
+      "doc_title": "SOP-02 Feeder Trip Response",
+      "version": "1.0",
+      "effective": "2023-01-01",
+      "status": "superseded",
+      "source_file": "SOP-02_feeder_trip_response_v1.0_SUPERSEDED.pdf"
+    },
+    {
+      "doc_id": "SOP-02",
+      "doc_title": "SOP-02 Feeder Trip Response",
+      "version": "2.0",
+      "effective": "2024-06-01",
+      "status": "current",
+      "source_file": "SOP-02_feeder_trip_response_v2.0.pdf"
+    },
+    {
+      "doc_id": "SOP-03",
+      "doc_title": "SOP-03 Safety Hazard Response",
+      "version": "1.1",
+      "effective": "2024-02-01",
+      "status": "current",
+      "source_file": "SOP-03_safety_hazard_response_v1.1.pdf"
+    },
+    {
+      "doc_id": "SOP-04",
+      "doc_title": "SOP-04 Meter Inspection and Suspected Tampering",
+      "version": "1.0",
+      "effective": "2024-03-01",
+      "status": "current",
+      "source_file": "SOP-04_meter_inspection_and_tampering_v1.0.pdf"
+    },
+    {
+      "doc_id": "SOP-05",
+      "doc_title": "SOP-05 Transformer Overload and Load Management",
+      "version": "1.0",
+      "effective": "2023-06-01",
+      "status": "current",
+      "source_file": "SOP-05_transformer_overload_and_load_management_v1.0.pdf"
+    },
+    {
+      "doc_id": "SOP-06",
+      "doc_title": "SOP-06 Planned Maintenance Notification",
+      "version": "1.0",
+      "effective": "2023-06-01",
+      "status": "current",
+      "source_file": "SOP-06_planned_maintenance_notification_v1.0.pdf"
+    },
+    {
+      "doc_id": "STD-01",
+      "doc_title": "STD-01 Service Standards",
+      "version": "1.0",
+      "effective": "2023-01-01",
+      "status": "current",
+      "source_file": "STD-01_service_standards.pdf"
+    }
+  ]
+}

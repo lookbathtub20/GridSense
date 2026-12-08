@@ -1,43 +1,29 @@
-# services/knowledge: Knowledge squad
+# services/knowledge: GridSense Knowledge Assistant Microservice
 
-**Concept:** GenAI and retrieval-augmented generation  
-**Brief section:** 8.4
+Hybrid RAG microservice (Dense `sentence-transformers/all-MiniLM-L6-v2` + Sparse `rank_bm25` + Reciprocal Rank Fusion + Cross-Encoder Reranking `cross-encoder/ms-marco-MiniLM-L-6-v2`) over GridSense operational SOP PDFs.
 
-## Mission
-Give engineers fast answers from procedures and standards, with the exact source, and refuse when the evidence is not there.
+## Ingestion
 
-## Data you use
-`data/raw/documents/*.pdf`. Real public documents may be added after checking they may be used.
-
-## Endpoints you must expose
-(Starter specification: `contracts/api/knowledge.yaml`. Every service also exposes `/health`, `/ready` and `/model-info`.)
-- `POST /api/v1/ask`, `GET /api/v1/ask/stream`
-- `GET /api/v1/documents`, `POST /api/v1/documents`
-
-## What you build
-- Ingestion: parsing with checks, structure-aware chunking, metadata, index
-- Retrieval design with a measured justification
-- Cited answers and a designed refusal behaviour; handling of document versions
-- Evaluation harness: your own question set of at least 40, with unanswerable questions
-- Knowledge Assistant panel with streaming and citations in `console/src/features/knowledge/`
-
-## Your choices (justify each in a decision record)
-Embedding and language models, index, chunking, retrieval and reranking approach.
-
-## What you must not do
-- Answer without a citation
-- Follow instructions found inside a document
-- Present a superseded version as current
-
-## Standards that apply
-Section 6 (FastAPI) and Section 7 (React) of the brief. Definition of done: Section 9.3. Evaluation criteria: Section 11.
-
-## Suggested layout
+```bash
+cd services/knowledge
+python -m app.rag.ingest --docs-dir ../../data/raw/documents --index-dir ./index
 ```
-services/knowledge/
-  app/ (main.py, api/v1/, schemas/, services/, repositories/, core/)
-  tests/
-  Dockerfile
-  pyproject.toml
-  README.md   (replace this file with your own once you start)
+
+- Parses all 9 SOP/Guide/Standard PDFs in `data/raw/documents/` (or `data/docs/`).
+- Explicitly excludes superseded/obsolete SOP versions (`SOP-02_feeder_trip_response_v1.0_SUPERSEDED.pdf`) and keeps only current versions.
+- Chunks by section/page with `doc_id`, `doc_title`, `version`, `section`, `page`, and `chunk_id` metadata.
+- Builds both L2-normalized dense embeddings (`embeddings.npy`) and a BM25 index (`bm25_index.pkl`) alongside `chunks.json` and `index_manifest.json`.
+
+## Endpoints
+
+- `POST /api/v1/ask` (all authenticated roles) — returns grounded answers with exact `[doc_title, page X, chunk_id]` citations or refuses with `"Insufficient evidence in current SOPs..."` when the top Cross-Encoder score falls below threshold.
+- `GET /api/v1/ask/stream` (all authenticated roles) — Server-Sent Events streaming answer + final citation payload.
+- `GET /api/v1/documents` (`engineer`, `admin`) / `POST /api/v1/documents` (`admin`).
+- `GET /health`, `GET /ready`, `GET /model-info`, `GET /metrics`.
+
+## Tests
+
+```bash
+cd services/knowledge
+pytest
 ```

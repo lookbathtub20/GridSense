@@ -9,7 +9,7 @@ class Settings(BaseSettings):
     service_version: str = "1.0.0"
     jwt_secret: str = "dev_super_secret_key_change_in_prod_32chars"
     jwt_algorithm: str = "HS256"
-    docs_dir: str = "/data/raw/documents"
+    docs_dir: str = "/data/docs"
     index_dir: str = "/app/index"
     embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
     reranker_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
@@ -24,15 +24,19 @@ class Settings(BaseSettings):
 
 
 def resolve_docs_dir(configured: str) -> Path:
+    """Resolve the SOP documents directory across container and local repo layouts."""
     p = Path(configured)
-    if p.exists():
+    if p.exists() and any(p.glob("*.pdf")):
         return p
-    for fallback in (
-        Path(__file__).resolve().parents[4] / "data" / "raw" / "documents",
-        Path(__file__).resolve().parents[4] / "data" / "docs",
+    repo_root = Path(__file__).resolve().parents[4]
+    for candidate in (
+        repo_root / "data" / "docs",
+        repo_root / "data" / "raw" / "documents",
+        Path("/data/docs"),
+        Path("/data/raw/documents"),
     ):
-        if fallback.exists():
-            return fallback
+        if candidate.exists() and any(candidate.glob("*.pdf")):
+            return candidate
     return p
 
 

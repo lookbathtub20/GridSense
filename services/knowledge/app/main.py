@@ -85,7 +85,11 @@ def create_app(rag_engine=None, metrics_registry: CollectorRegistry | None = Non
     def model_info(request: Request):
         eng = getattr(request.app.state, "rag_engine", None)
         if eng is None:
-            return {"service": settings.service_name, "index_version": settings.index_version, "loaded": False}
+            return {
+                "service": settings.service_name,
+                "index_version": settings.index_version,
+                "loaded": False,
+            }
         return {
             "service": settings.service_name,
             "index_version": eng.index_version,
@@ -94,7 +98,9 @@ def create_app(rag_engine=None, metrics_registry: CollectorRegistry | None = Non
             "bm25_enabled": True,
             "n_chunks": len(eng.chunks),
             "active_documents": [d["source_file"] for d in eng.manifest.get("active_documents", [])],
-            "excluded_documents": [d["source_file"] for d in eng.manifest.get("excluded_documents", [])],
+            "excluded_documents": [
+                d["source_file"] for d in eng.manifest.get("excluded_documents", [])
+            ],
             "rerank_threshold": eng.rerank_threshold,
         }
 

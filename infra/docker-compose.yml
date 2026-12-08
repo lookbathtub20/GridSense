@@ -137,23 +137,15 @@ services:
       retries: 5
 
   forecast-api:
-    image: gridsense-forecast:${IMAGE_TAG:-dev}
     build: ../services/forecast
-    env_file:
-      - path: ../.env
-        required: false
+    env_file: ../.env
     environment:
-      DATABASE_URL: postgresql://gridsense:${DB_PASSWORD:-gridsense_local_pw}@db:5432/gridsense
-      JWT_SECRET: ${JWT_SECRET:-dev_super_secret_key_change_in_prod_32chars}
-      MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-http://mlflow:5000}
+      DATABASE_URL: postgresql+psycopg2://gridsense:${DB_PASSWORD}@db:5432/gridsense
       ARTIFACT_DIR: /models/forecast/champion
     volumes:
       - ../models/forecast:/models/forecast:ro
     depends_on:
-      db:
-        condition: service_healthy
-      mlflow:
-        condition: service_healthy
+      db: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready')"]
       interval: 10s
@@ -161,24 +153,68 @@ services:
       retries: 5
 
   knowledge-api:
-    image: gridsense-knowledge:${IMAGE_TAG:-dev}
     build: ../services/knowledge
-    env_file:
-      - path: ../.env
-        required: false
+    env_file: ../.env
     environment:
       JWT_SECRET: ${JWT_SECRET:-dev_super_secret_key_change_in_prod_32chars}
       LLM_API_KEY: ${LLM_API_KEY:-}
-      DOCS_DIR: /data/raw/documents
+      DOCS_DIR: /data/docs
       INDEX_DIR: /app/index
     volumes:
-      - ../data/raw/documents:/data/raw/documents:ro
+      - ../data/raw/documents:/data/docs:ro
       - knowledge_index:/app/index
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready')"]
       interval: 10s
       timeout: 5s
       retries: 10
+
+  agent-api:
+    build: ../services/agent
+    env_file: ../.env
+    environment:
+      DATABASE_URL: postgresql://gridsense:${DB_PASSWORD:-gridsense_local_pw}@db:5432/gridsense
+      JWT_SECRET: ${JWT_SECRET:-dev_super_secret_key_change_in_prod_32chars}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      FORECAST_API_URL: http://forecast-api:8000
+      ANOMALY_API_URL: http://anomaly-api:8000
+      KNOWLEDGE_API_URL: http://knowledge-api:8000
+      PEER_TIMEOUT_SECONDS: "2.5"
+    depends_on:
+      db: { condition: service_healthy }
+      forecast-api: { condition: service_healthy }
+      anomaly-api: { condition: service_healthy }
+      knowledge-api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    ports:
+      - "9090:9090"
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9090/-/healthy"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  console:
+    image: gridsense-console:${IMAGE_TAG:-dev}
+    build: ../console
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost/"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   gateway:
     image: nginx:stable-alpine
@@ -200,6 +236,10 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+      platform-api: { condition: service_healthy }
+      knowledge-api: { condition: service_healthy }
+      agent-api: { condition: service_healthy }
+      console: { condition: service_healthy }
 
 volumes:
   pgdata:

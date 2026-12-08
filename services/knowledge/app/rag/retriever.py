@@ -1,8 +1,9 @@
-"""Hybrid Dense + Sparse BM25 + RRF + Cross-Encoder Reranker + Refusal engine."""
+"""Hybrid RAG query engine: Dense + Sparse BM25 -> RRF -> Cross-Encoder Reranking -> Refusal."""
 from __future__ import annotations
 
 import json
 from pathlib import Path
+import pickle
 from typing import Callable, Optional
 
 import numpy as np
@@ -12,51 +13,61 @@ from app.core.config import settings
 from app.core.metrics import INDEX_CHUNKS, KNOWLEDGE_QUERIES, RERANK_SCORE_HIST
 from app.rag.ingest import tokenize
 
-REFUSAL_MESSAGE = (
-    "Insufficient evidence in current SOPs to answer this question reliably. "
-    "Please consult the control room shift engineer or upload an authoritative procedure."
-)
+REFUSAL_MESSAGE = "Insufficient evidence in current SOPs to answer this question reliably."
 
 
 class HybridRagEngine:
     def __init__(
         self,
-        index_dir: str | Path,
+        index_dir: Path | str,
         embed_fn: Optional[Callable[[list[str]], np.ndarray]] = None,
         rerank_fn: Optional[Callable[[list[tuple[str, str]]], np.ndarray]] = None,
-        rerank_threshold: float | None = None,
+        rerank_threshold: Optional[float] = None,
     ) -> None:
         self.index_dir = Path(index_dir)
-        self.rerank_threshold = (
-            settings.rerank_threshold if rerank_threshold is None else rerank_threshold
-        )
-
         self.manifest = json.loads((self.index_dir / "index_manifest.json").read_text(encoding="utf-8"))
         self.chunks: list[dict] = json.loads((self.index_dir / "chunks.json").read_text(encoding="utf-8"))
-        self.embeddings: np.ndarray = np.load(self.index_dir / "embeddings.npy")
-        self.tokenized_corpus = [tokenize(f"{c['doc_title']} {c['text']}") for c in self.chunks]
-        self.bm25 = BM25Okapi(self.tokenized_corpus)
+        self.embeddings = np.load(self.index_dir / "embeddings.npy").astype(np.float32)
 
-        if embed_fn is None:
-            from sentence_transformers import SentenceTransformer
-
-            st_model = SentenceTransformer(self.manifest.get("embedding_model", settings.embedding_model))
-            self._embed_fn = lambda texts: np.asarray(
-                st_model.encode(texts, normalize_embeddings=True, show_progress_bar=False),
-                dtype=np.float32,
-            )
+        bm25_path = self.index_dir / "bm25_index.pkl"
+        if bm25_path.exists():
+            with bm25_path.open("rb") as fh:
+                self.bm25 = pickle.load(fh)
         else:
-            self._embed_fn = embed_fn
+            corpus_tokens = [
+                c.get("tokens") or tokenize(f"{c['doc_title']} {c['text']}") for c in self.chunks
+            ]
+            self.bm25 = BM25Okapi(corpus_tokens)
 
-        if rerank_fn is None:
-            from sentence_transformers import CrossEncoder
-
-            ce_model = CrossEncoder(self.manifest.get("reranker_model", settings.reranker_model))
-            self._rerank_fn = lambda pairs: np.asarray(ce_model.predict(pairs), dtype=float)
-        else:
-            self._rerank_fn = rerank_fn
+        self._embed_model = None
+        self._rerank_model = None
+        self._embed_fn = embed_fn or self._default_embed
+        self._rerank_fn = rerank_fn or self._default_rerank
+        self.rerank_threshold = (
+            settings.rerank_threshold if rerank_threshold is None else float(rerank_threshold)
+        )
 
         INDEX_CHUNKS.labels(index_version=self.index_version).set(len(self.chunks))
+
+    def _default_embed(self, texts: list[str]) -> np.ndarray:
+        if self._embed_model is None:
+            from sentence_transformers import SentenceTransformer
+
+            self._embed_model = SentenceTransformer(
+                self.manifest.get("embedding_model", settings.embedding_model)
+            )
+        emb = self._embed_model.encode(texts, normalize_embeddings=True, show_progress_bar=False)
+        return np.asarray(emb, dtype=np.float32)
+
+    def _default_rerank(self, pairs: list[tuple[str, str]]) -> np.ndarray:
+        if self._rerank_model is None:
+            from sentence_transformers import CrossEncoder
+
+            self._rerank_model = CrossEncoder(
+                self.manifest.get("reranker_model", settings.reranker_model)
+            )
+        scores = self._rerank_model.predict(pairs, show_progress_bar=False)
+        return np.asarray(scores, dtype=np.float32)
 
     @property
     def index_version(self) -> str:
@@ -100,7 +111,9 @@ class HybridRagEngine:
 
         # 2. Sparse BM25 retrieval
         q_tokens = tokenize(q_clean)
-        bm25_scores = self.bm25.get_scores(q_tokens) if q_tokens else np.zeros(len(self.chunks))
+        bm25_scores = (
+            self.bm25.get_scores(q_tokens) if q_tokens else np.zeros(len(self.chunks), dtype=float)
+        )
         bm25_ranked = sorted(
             [i for i in eligible_indices if bm25_scores[i] > 0],
             key=lambda idx: float(bm25_scores[idx]),
@@ -114,9 +127,9 @@ class HybridRagEngine:
         for rank, idx in enumerate(bm25_ranked, 1):
             rrf_scores[idx] = rrf_scores.get(idx, 0.0) + 1.0 / (settings.rrf_k + rank)
 
-        fused_indices = sorted(rrf_scores.keys(), key=lambda idx: rrf_scores[idx], reverse=True)[
-            : settings.top_k_rerank
-        ]
+        fused_indices = sorted(
+            rrf_scores.keys(), key=lambda idx: rrf_scores[idx], reverse=True
+        )[: settings.top_k_rerank]
 
         if not fused_indices:
             KNOWLEDGE_QUERIES.labels(refused="true").inc()
@@ -129,7 +142,10 @@ class HybridRagEngine:
             }
 
         # 4. Cross-Encoder Reranking
-        pairs = [(q_clean, f"{self.chunks[idx]['doc_title']} | {self.chunks[idx]['text']}") for idx in fused_indices]
+        pairs = [
+            (q_clean, f"{self.chunks[idx]['doc_title']} | {self.chunks[idx]['text']}")
+            for idx in fused_indices
+        ]
         rerank_scores = self._rerank_fn(pairs)
 
         ranked_candidates = sorted(
@@ -137,7 +153,7 @@ class HybridRagEngine:
             key=lambda item: float(item[1]),
             reverse=True,
         )
-        top_idx, top_score = ranked_candidates[0]
+        _, top_score = ranked_candidates[0]
         top_score_f = float(top_score)
         RERANK_SCORE_HIST.observe(top_score_f)
 
@@ -147,12 +163,15 @@ class HybridRagEngine:
             return {
                 "answer": REFUSAL_MESSAGE,
                 "refused": True,
-                "reason": f"Top reranker score ({top_score_f:.2f}) below confidence threshold ({self.rerank_threshold:.2f}).",
+                "reason": (
+                    f"Top reranker score ({top_score_f:.2f}) below confidence threshold "
+                    f"({self.rerank_threshold:.2f})."
+                ),
                 "citations": [],
                 "index_version": self.index_version,
             }
 
-        # 6. Grounded answer synthesis with exact [doc_title, page, chunk_id] citations
+        # 6. Grounded answer with exact [doc_title, page, chunk_id] citations
         selected = [
             (idx, float(sc))
             for idx, sc in ranked_candidates[: settings.top_k_citations]
@@ -175,7 +194,7 @@ class HybridRagEngine:
                 }
             )
             answer_parts.append(
-                f"{c['snippet']} [{c['doc_title']}, p.{c['page']}, {c['chunk_id']}]"
+                f"{c['snippet']} [{c['doc_title']}, page {c['page']}, {c['chunk_id']}]"
             )
 
         KNOWLEDGE_QUERIES.labels(refused="false").inc()
