@@ -136,6 +136,50 @@ services:
       timeout: 5s
       retries: 5
 
+  forecast-api:
+    image: gridsense-forecast:${IMAGE_TAG:-dev}
+    build: ../services/forecast
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      DATABASE_URL: postgresql://gridsense:${DB_PASSWORD:-gridsense_local_pw}@db:5432/gridsense
+      JWT_SECRET: ${JWT_SECRET:-dev_super_secret_key_change_in_prod_32chars}
+      MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-http://mlflow:5000}
+      ARTIFACT_DIR: /models/forecast/champion
+    volumes:
+      - ../models/forecast:/models/forecast:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      mlflow:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  knowledge-api:
+    image: gridsense-knowledge:${IMAGE_TAG:-dev}
+    build: ../services/knowledge
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      JWT_SECRET: ${JWT_SECRET:-dev_super_secret_key_change_in_prod_32chars}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      DOCS_DIR: /data/raw/documents
+      INDEX_DIR: /app/index
+    volumes:
+      - ../data/raw/documents:/data/raw/documents:ro
+      - knowledge_index:/app/index
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready')"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
   gateway:
     image: nginx:stable-alpine
     ports:
@@ -146,6 +190,10 @@ services:
       platform-api:
         condition: service_healthy
       anomaly-api:
+        condition: service_healthy
+      forecast-api:
+        condition: service_healthy
+      knowledge-api:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost/health"]
@@ -159,3 +207,4 @@ volumes:
   mlflow_data:
   prometheus_data:
   grafana_data:
+  knowledge_index:

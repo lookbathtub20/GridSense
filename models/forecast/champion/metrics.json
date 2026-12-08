@@ -1,0 +1,9 @@
+{
+  "holdout_wape_naive24": 11.160528402516528,
+  "holdout_wape_naive168": 6.994738117146529,
+  "holdout_wape_ridge": 4.3269379005892175,
+  "holdout_wape_gru": 3.6583388706688904,
+  "holdout_wape_ridge_nwx": 4.55567492238509,
+  "holdout_wape_gru_nwx": 3.683311489780362,
+  "holdout_wape": 3.6583388706688904
+}
