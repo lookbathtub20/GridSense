@@ -169,6 +169,28 @@ services:
       timeout: 5s
       retries: 10
 
+  agent-api:
+    build: ../services/agent
+    env_file: ../.env
+    environment:
+      DATABASE_URL: postgresql://gridsense:${DB_PASSWORD:-gridsense_local_pw}@db:5432/gridsense
+      JWT_SECRET: ${JWT_SECRET:-dev_super_secret_key_change_in_prod_32chars}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      FORECAST_API_URL: http://forecast-api:8000
+      ANOMALY_API_URL: http://anomaly-api:8000
+      KNOWLEDGE_API_URL: http://knowledge-api:8000
+      PEER_TIMEOUT_SECONDS: "2.5"
+    depends_on:
+      db: { condition: service_healthy }
+      forecast-api: { condition: service_healthy }
+      anomaly-api: { condition: service_healthy }
+      knowledge-api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   prometheus:
     image: prom/prometheus:v2.55.1
     ports:
@@ -194,6 +216,7 @@ services:
     depends_on:
       platform-api: { condition: service_healthy }
       knowledge-api: { condition: service_healthy }
+      agent-api: { condition: service_healthy }
 
 volumes:
   pgdata:
