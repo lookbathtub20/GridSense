@@ -70,11 +70,19 @@ export interface AnomalyItem {
   model_version: string;
   run_id: string;
   scored_at: string;
+  feeder_id?: string | null;
+  category?: string | null;
+  inspection_status?: string;
 }
 
 export interface AnomalyListOut {
   items: AnomalyItem[];
   model_version: string;
+  run_id?: string | null;
+  scored_at?: string | null;
+  latest_reading_ts?: string | null;
+  data_stale?: boolean;
+  categories?: string[];
 }
 
 export interface AnomalyDetailOut {

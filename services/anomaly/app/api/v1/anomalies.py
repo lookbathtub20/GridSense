@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 import json
 from typing import Annotated, Optional
 import uuid
@@ -22,6 +22,7 @@ router = APIRouter(prefix="/anomalies", tags=["anomalies"])
 def list_anomalies(
     request: Request,
     feeder_id: Optional[str] = None,
+    category: Optional[str] = None,
     top_k: Annotated[int, Query(ge=1, le=600)] = 25,
     since: Optional[str] = None,
     user: dict = Depends(require_role("operator", "admin")),
@@ -35,6 +36,30 @@ def list_anomalies(
             raise HTTPException(status_code=422, detail="Invalid ISO date for 'since'")
 
     with request.app.state.db_engine.connect() as conn:
+        latest_reading_ts: Optional[datetime] = None
+        try:
+            ts_row = conn.execute(text("SELECT MAX(ts_start) FROM public.meter_readings")).fetchone()
+            if ts_row and ts_row[0] is not None:
+                latest_reading_ts = ts_row[0]
+                if latest_reading_ts.tzinfo is None:
+                    latest_reading_ts = latest_reading_ts.replace(tzinfo=timezone.utc)
+        except Exception:
+            latest_reading_ts = None
+
+        data_stale = (
+            latest_reading_ts is None
+            or (datetime.now(timezone.utc) - latest_reading_ts) > timedelta(hours=48)
+        )
+
+        categories: list[str] = []
+        try:
+            cat_rows = conn.execute(
+                text("SELECT DISTINCT category FROM public.meters WHERE category IS NOT NULL ORDER BY category")
+            ).fetchall()
+            categories = [str(r[0]) for r in cat_rows if r and r[0] is not None]
+        except Exception:
+            categories = []
+
         run_query = "SELECT run_id, model_version FROM public.anomaly_scores"
         run_params: dict = {}
         if since_dt is not None:
@@ -44,11 +69,26 @@ def list_anomalies(
 
         latest_run = conn.execute(text(run_query), run_params).fetchone()
         if not latest_run:
-            return AnomalyListOut(items=[], model_version="none")
+            return AnomalyListOut(
+                items=[],
+                model_version="none",
+                latest_reading_ts=latest_reading_ts,
+                data_stale=data_stale,
+                categories=categories,
+            )
 
         run_id, model_version = latest_run[0], latest_run[1]
         sql = """
-            SELECT a.meter_id, a.score, a.rank, a.reasons, a.model_version, a.run_id, a.scored_at
+            SELECT a.meter_id, a.score, a.rank, a.reasons, a.model_version, a.run_id, a.scored_at,
+                   m.feeder_id, m.category,
+                   COALESCE(
+                       (SELECT il.outcome
+                        FROM public.inspection_labels il
+                        WHERE il.meter_id = a.meter_id
+                        ORDER BY il.inspected_on DESC, il.inspection_id DESC
+                        LIMIT 1),
+                       'pending'
+                   ) AS inspection_status
             FROM public.anomaly_scores a
             JOIN public.meters m ON a.meter_id = m.meter_id
             WHERE a.run_id = :run_id
@@ -57,6 +97,12 @@ def list_anomalies(
         if feeder_id:
             sql += " AND m.feeder_id = :feeder_id"
             params["feeder_id"] = feeder_id
+        if category:
+            sql += " AND m.category = :category"
+            params["category"] = category
+        if since_dt is not None:
+            sql += " AND a.scored_at >= :since_dt"
+            params["since_dt"] = since_dt
         sql += " ORDER BY a.rank ASC LIMIT :top_k"
 
         rows = conn.execute(text(sql), params).mappings().all()
@@ -74,7 +120,16 @@ def list_anomalies(
             row_dict["reasons"] = reasons
             items.append(AnomalyOut(**row_dict))
 
-        return AnomalyListOut(items=items, model_version=model_version)
+        scored_at = items[0].scored_at if items else None
+        return AnomalyListOut(
+            items=items,
+            model_version=model_version,
+            run_id=run_id,
+            scored_at=scored_at,
+            latest_reading_ts=latest_reading_ts,
+            data_stale=data_stale,
+            categories=categories,
+        )
 
 
 @router.get("/{meter_id}", response_model=AnomalyDetailOut)

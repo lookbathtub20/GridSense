@@ -10,10 +10,19 @@ class AnomalyOut(BaseModel):
     model_version: str
     run_id: str
     scored_at: datetime
- 
+    feeder_id: Optional[str] = None
+    category: Optional[str] = None
+    inspection_status: str = "pending"
+
+
 class AnomalyListOut(BaseModel):
     items: list[AnomalyOut]
     model_version: str
+    run_id: Optional[str] = None
+    scored_at: Optional[datetime] = None
+    latest_reading_ts: Optional[datetime] = None
+    data_stale: bool = False
+    categories: list[str] = Field(default_factory=list)
  
 class AnomalyDetailOut(BaseModel):
     meter_id: str

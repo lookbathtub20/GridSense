@@ -290,3 +290,23 @@ def test_feature_builder_and_parallel_rank_blend(tmp_path: Path):
     assert (tmp_path / "model.joblib").exists()
     assert (tmp_path / "model_metadata.json").exists()
     assert not comp_df.empty
+
+
+def test_anomalies_queue_metadata_and_category_filter():
+    with TestClient(app) as client:
+        orig_engine = app.state.db_engine
+        fake_engine = _build_fake_db_engine()
+        app.state.db_engine = fake_engine
+        try:
+            tok = _make_token("operator")
+            res = client.get(
+                "/api/v1/anomalies?top_k=20&category=commercial",
+                headers={"Authorization": f"Bearer {tok}"},
+            )
+            assert res.status_code == 200
+            body = res.json()
+            assert body["data_stale"] is True
+            assert body["items"][0]["inspection_status"] == "pending"
+            assert body["categories"] == []
+        finally:
+            app.state.db_engine = orig_engine

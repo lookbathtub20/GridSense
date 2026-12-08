@@ -153,10 +153,14 @@ export const apiClient = {
   },
 
   // Anomaly Intelligence
-  listAnomalies: (params: { feeder_id?: string; top_k?: number } = {}) => {
+  listAnomalies: (
+    params: { feeder_id?: string; category?: string; top_k?: number; since?: string } = {},
+  ) => {
     const qs = new URLSearchParams();
     if (params.feeder_id) qs.set("feeder_id", params.feeder_id);
+    if (params.category) qs.set("category", params.category);
     if (params.top_k) qs.set("top_k", String(params.top_k));
+    if (params.since) qs.set("since", params.since);
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return request<AnomalyListOut>(`/api/v1/anomalies${suffix}`);
   },
