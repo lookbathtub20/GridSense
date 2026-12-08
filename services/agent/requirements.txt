@@ -1,0 +1,11 @@
+fastapi==0.115.6
+uvicorn[standard]==0.32.1
+pydantic==2.10.3
+pydantic-settings==2.7.0
+PyJWT==2.10.1
+SQLAlchemy==2.0.35
+psycopg2-binary==2.9.9
+httpx==0.28.1
+pytest==8.3.4
+prometheus-client==0.21.1
+prometheus-fastapi-instrumentator==7.0.0
