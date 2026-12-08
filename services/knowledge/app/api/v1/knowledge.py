@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
-from app.core.security import require_role
+from app.core.security import get_current_user, require_role
 from app.schemas.knowledge import AnswerOut, DocIn, DocListOut, DocOut, QuestionIn
 
 router = APIRouter(tags=["knowledge"])
@@ -22,7 +22,7 @@ def _get_engine(request: Request):
 def ask_knowledge(
     body: QuestionIn,
     request: Request,
-    user: dict = Depends(require_role("operator", "engineer", "planner", "admin")),
+    user: dict = Depends(get_current_user),
 ):
     eng = _get_engine(request)
     res = eng.ask(body.question, filters=body.filters)
@@ -33,7 +33,7 @@ def ask_knowledge(
 def ask_knowledge_stream(
     question: Annotated[str, Query(min_length=1, max_length=2000)],
     request: Request,
-    user: dict = Depends(require_role("operator", "engineer", "planner", "admin")),
+    user: dict = Depends(get_current_user),
 ):
     eng = _get_engine(request)
     res = eng.ask(question)

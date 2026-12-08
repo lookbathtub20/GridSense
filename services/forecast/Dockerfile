@@ -1,24 +1,14 @@
 FROM python:3.11-slim
-
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1 \
-    PYTHONPATH=/srv
-
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
 WORKDIR /srv
-
-COPY requirements.txt pytest.ini ./
+COPY requirements.txt .
 RUN pip install torch==2.4.1 --index-url https://download.pytorch.org/whl/cpu \
  && pip install -r requirements.txt
-
 COPY app ./app
 COPY jobs ./jobs
 COPY scripts ./scripts
-COPY tests ./tests
-
 RUN useradd -r -u 10001 appuser && chown -R appuser /srv
 USER appuser
-
 EXPOSE 8000
 HEALTHCHECK --interval=10s --timeout=3s --retries=5 \
   CMD python -c "import urllib.request as u; u.urlopen('http://localhost:8000/health')" || exit 1

@@ -1,0 +1,19 @@
+# Paste under `services:` in infra/docker-compose.yml (match your db service name and database name).
+  forecast-api:
+    build: ../services/forecast
+    environment:
+      DATABASE_URL: postgresql+psycopg2://postgres:${DB_PASSWORD}@db:5432/gridsense
+      JWT_SECRET: ${JWT_SECRET}
+      MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI}
+      ARTIFACT_DIR: /models/forecast/champion
+    volumes:
+      - ../models/forecast:/models/forecast:ro
+    depends_on:
+      db: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/ready')"]
+      interval: 10s
+      retries: 5
+
+# infra/nginx.conf: add inside the server block
+#   location /api/v1/forecast { proxy_pass http://forecast-api:8000; proxy_set_header X-Request-ID $request_id; }
