@@ -39,7 +39,8 @@ services:
       --host 0.0.0.0
       --port 5000
       --backend-store-uri sqlite:///mlflow/mlflow.db
-      --default-artifact-root /mlflow/artifacts
+      --serve-artifacts
+      --artifacts-destination /mlflow/artifacts
     volumes:
       - mlflow_data:/mlflow
     healthcheck:
@@ -121,6 +122,9 @@ services:
       DATABASE_URL: postgresql://gridsense:${DB_PASSWORD:-gridsense_local_pw}@db:5432/gridsense
       JWT_SECRET: ${JWT_SECRET:-dev_super_secret_key_change_in_prod_32chars}
       MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-http://mlflow:5000}
+      ANOMALY_MODEL_DIR: /app/models/anomaly
+    volumes:
+      - ../models:/app/models
     depends_on:
       db:
         condition: service_healthy

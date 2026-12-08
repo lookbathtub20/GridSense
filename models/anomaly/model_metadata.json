@@ -1,0 +1,20 @@
+{
+  "model_version": "anomaly-blend-v2",
+  "n_meters": 600,
+  "n_labels": 84,
+  "label_counts": {
+    "0": 74,
+    "1": 10
+  },
+  "supervised_available": true,
+  "blend_weights": {
+    "isolation_forest": 0.45,
+    "lof": 0.25,
+    "supervised_rank": 0.3
+  },
+  "cv_pr_auc": 0.3033,
+  "blend_cv_pr_auc": 0.5462,
+  "precision_at_10": 0.5,
+  "precision_at_25": 0.32,
+  "warning": "Scores are ranking indices, not calibrated theft probabilities. Inspections are sparse and non-random."
+}
